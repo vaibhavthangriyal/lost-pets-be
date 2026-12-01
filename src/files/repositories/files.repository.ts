@@ -11,6 +11,6 @@ export class FilesRepository {
   findOwned(id: Types.ObjectId, owner: Types.ObjectId) { return this.files.findOne({ _id: id, owner }); }
   findPublic(id: Types.ObjectId) { return this.files.findOne({ _id: id, public: true, status: 'uploaded' }); }
   markFailed(id: Types.ObjectId) { return this.files.updateOne({ _id: id, status: 'pending' }, { $set: { status: 'failed' } }); }
-  confirm(id: Types.ObjectId, owner: Types.ObjectId, generation: string) { return this.files.findOneAndUpdate({ _id: id, owner, status: 'pending' }, { $set: { status: 'uploaded', generation, confirmedAt: new Date() } }, { new: true }); }
+  confirm(id: Types.ObjectId, owner: Types.ObjectId, generation: string, variants?: UploadedFile['variants']) { return this.files.findOneAndUpdate({ _id: id, owner, status: 'pending' }, { $set: { status: 'uploaded', generation, variants, confirmedAt: new Date() } }, { new: true }); }
   markPublic(ids: Types.ObjectId[], owner: Types.ObjectId) { return this.files.updateMany({ _id: { $in: ids }, owner, status: 'uploaded' }, { $set: { public: true } }); }
 }

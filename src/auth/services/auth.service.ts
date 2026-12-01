@@ -7,6 +7,8 @@ import { RequestOtpDto, VerifyOtpDto }                                          
 import { AuthRepository }                                                                                        from '../repositories/auth.repository';
 import { EMAIL_OTP_SERVICE, OtpChannel, OtpDeliveryService, SMS_OTP_SERVICE }                                    from './otp-delivery';
 import { LogContext, LoggingService }                                                                            from '../../logging/logging.service';
+import { GoogleIdentity }                                                                                         from './google-auth.service';
+import { AppleIdentity }                                                                                          from './apple-auth.service';
 
 @Injectable()
 export class AuthService {
@@ -84,6 +86,16 @@ export class AuthService {
     const user = await this.repository.findOrCreateUser({ email, phoneNumber }, displayName);
     if (!user) throw new ServiceUnavailableException('Could not create the user account');
     return { accessToken: await this.jwt.signAsync({ sub: user._id.toString() }), user: { id: user._id, displayName: user.displayName } };
+  }
+  async verifyGoogle(identity: GoogleIdentity) {
+    const user = await this.repository.findOrCreateGoogleUser(identity);
+    if (!user) throw new ServiceUnavailableException('Could not create the user account');
+    return { accessToken: await this.jwt.signAsync({ sub: user._id.toString() }), user: { id: user._id, displayName: user.displayName, email: user.email } };
+  }
+  async verifyApple(identity: AppleIdentity) {
+    const user = await this.repository.findOrCreateAppleUser(identity);
+    if (!user) throw new ServiceUnavailableException('Could not create the user account');
+    return { accessToken: await this.jwt.signAsync({ sub: user._id.toString() }), user: { id: user._id, displayName: user.displayName, email: user.email } };
   }
   private userId(value: string) { if (!Types.ObjectId.isValid(value)) throw new UnauthorizedException(); return new Types.ObjectId(value); }
   async profile(userId: string) {

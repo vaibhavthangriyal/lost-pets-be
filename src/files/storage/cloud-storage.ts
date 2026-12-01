@@ -4,4 +4,6 @@ export interface CloudStorage {
   createUploadUrl(key: string, contentType: string, expiresAt: Date): Promise<string>;
   getObject(key: string): Promise<StoredObject | null>;
   createDownloadUrl(key: string, generation: string, expiresAt: Date): Promise<string>;
+  getObjectBuffer?(key: string): Promise<Buffer>;
+  uploadObject?(key: string, body: Buffer, contentType: string): Promise<StoredObject>;
 }

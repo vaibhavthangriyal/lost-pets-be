@@ -4,7 +4,7 @@ Initial NestJS and MongoDB API for lost pets, sightings and stray-pet rescues.
 
 ## Implemented major features
 
-- **OTP accounts:** email or SMS OTP verification through a generic SMTP email service and Twilio SMS adapter, SMS-to-email fallback when both destinations are supplied, JWT authentication, protected endpoints, and public display names without exposing contact details.
+- **Authentication:** Google ID-token sign-in plus email or SMS OTP verification through a generic SMTP email service and Twilio SMS adapter, SMS-to-email fallback when both destinations are supplied, JWT authentication, protected endpoints, and public display names without exposing contact details.
 - **Community posts:** public browsing and authenticated creation of lost-pet, sighting, and found-stray rescue posts; optional sighting links to lost posts; owner-controlled active/resolved status.
 - **Shared metadata:** `metaMaster` and `metaOptions` collections seed post types, pet types, dog/cat breeds, and reward currencies used by the web and mobile dropdowns.
 - **Geographic search:** MongoDB geospatial indexes and nearby search using latitude, longitude, and a radius; pagination and post-type/status filters.
@@ -31,6 +31,8 @@ Install Node.js 20+ and MongoDB, then:
 
 1. Run `npm install`.
 2. Copy `.env.example` to `.env` and set unique, long random values for both secrets.
+3. Set `GOOGLE_CLIENT_ID` to the Web OAuth client ID from Google Cloud. Set `GOOGLE_CLIENT_SECRET` on the backend only; it is not sent to browsers.
+4. Set `APPLE_CLIENT_ID` to the Sign in with Apple Services ID configured for the web frontend.
 3. Start MongoDB and run `npm run dev`.
 4. The API is available at `http://localhost:3000/api`.
 
@@ -46,6 +48,8 @@ All protected endpoints use `Authorization: Bearer <accessToken>`. Public author
 | --- | --- | --- | --- |
 | POST | `/api/auth/otp/request` | Public | Email: `{ "channel": "email", "email": "person@example.com" }`; SMS: `{ "channel": "sms", "phoneNumber": "+14155552671", "email": "fallback@example.com" }` |
 | POST | `/api/auth/otp/verify` | Public | Same identity/channel plus `{ "code": "123456", "displayName": "Sam" }`; returns token and public profile |
+| POST | `/api/auth/google` | Public | `{ "credential": "<Google ID token>" }`; the backend verifies the token and returns a JWT plus public profile |
+| POST | `/api/auth/apple` | Public | `{ "credential": "<Apple ID token>", "displayName": "Sam" }`; the backend verifies the token and returns a JWT plus public profile |
 | GET | `/api/auth/me` | Signed in | View the current account profile and private email address |
 | PATCH | `/api/auth/me` | Signed in | Update the public display name with `{ "displayName": "Sam" }` |
 | GET | `/api/posts` | Public | Filter by `type`, `status`, or `latitude`, `longitude`, `radiusKm` together; optional `limit` and `skip` |
@@ -108,7 +112,7 @@ All endpoints require a bearer token, and only the owner can confirm or download
 2. Upload the raw bytes directly to `upload.url` with the returned method and headers. Do not send the API bearer token to the bucket. The create-only URL cannot overwrite an existing object.
 3. `POST /api/files/:id/confirm` checks that the object exists and its storage-reported size and content type match, records its generation, and returns its metadata. Confirming an already confirmed upload is idempotent.
 4. `GET /api/files/:id/download-url` returns a 15-minute signed download URL for the verified object generation. URLs are bearer credentials; do not log or share them.
-5. Supplying a confirmed image ID in a new post's `photoFileIds` publishes it. `GET /api/files/:id/content` then redirects public viewers to a short-lived signed read URL without exposing a permanent bucket URL.
+5. Supplying a confirmed image ID in a new post's `photoFileIds` publishes it. `GET /api/files/:id/content?variant=large` then redirects public viewers to a short-lived signed read URL without exposing a permanent bucket URL. Image uploads are processed with Sharp into `small` (480px) and `large` (1600px) WebP variants; the original remains available with `variant=original`.
 
 Keys use `user_id/mime_major_type/timestamp-uuid.extension`; the UUID prevents collisions. Declared size is limited to 100 MiB, but the signed PUT does **not** enforce this limit while uploading: size and content type are checked only on confirmation, so bucket quotas, lifecycle cleanup, and monitoring are important. MIME type and optional duration are client-provided, not content inspection; use server-side scanning or media processing before trusting files. A metadata mismatch remains pending and is not downloadable through the API. Uploads are integrated with posts, but not pet profiles.
 
