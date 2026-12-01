@@ -25,6 +25,28 @@ export class AuthRepository {
     }
     return this.users.create({ ...identity, displayName });
   }
+  async findOrCreateGoogleUser(identity: { googleId: string; email?: string; displayName: string }) {
+    const existing = await this.users.findOne({ $or: [{ googleId: identity.googleId }, ...(identity.email ? [{ email: identity.email }] : [])] });
+    if (existing) {
+      const updates: { googleId?: string; email?: string; displayName?: string } = {};
+      if (!existing.googleId) updates.googleId = identity.googleId;
+      if (!existing.email && identity.email) updates.email = identity.email;
+      if (!existing.displayName && identity.displayName) updates.displayName = identity.displayName;
+      return Object.keys(updates).length ? this.users.findByIdAndUpdate(existing._id, { $set: updates }, { new: true, runValidators: true }) : existing;
+    }
+    return this.users.create(identity);
+  }
+  async findOrCreateAppleUser(identity: { appleId: string; email?: string; displayName: string }) {
+    const existing = await this.users.findOne({ $or: [{ appleId: identity.appleId }, ...(identity.email ? [{ email: identity.email }] : [])] });
+    if (existing) {
+      const updates: { appleId?: string; email?: string; displayName?: string } = {};
+      if (!existing.appleId) updates.appleId = identity.appleId;
+      if (!existing.email && identity.email) updates.email = identity.email;
+      if (!existing.displayName && identity.displayName) updates.displayName = identity.displayName;
+      return Object.keys(updates).length ? this.users.findByIdAndUpdate(existing._id, { $set: updates }, { new: true, runValidators: true }) : existing;
+    }
+    return this.users.create(identity);
+  }
   findUser(id: Types.ObjectId) { return this.users.findById(id); }
   updateDisplayName(id: Types.ObjectId, displayName: string) { return this.users.findByIdAndUpdate(id, { $set: { displayName } }, { new: true, runValidators: true }); }
 }

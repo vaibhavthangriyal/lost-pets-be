@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module';
 import { FilesController } from './controllers/files.controller';
@@ -8,8 +9,28 @@ import { FilesService } from './services/files.service';
 import { CLOUD_STORAGE } from './storage/cloud-storage';
 import { GcsStorageService } from './storage/gcs-storage.service';
 import { S3StorageService } from '../utils/AWS/s3.service';
+import { UtilsModule } from '../utils/utils.module';
 
-const storageProvider = (process.env.STORAGE_PROVIDER ?? 'gcs').toLowerCase();
+@Module({
+    imports: [
+        AuthModule,
+        MongooseModule.forFeature([{ name: UploadedFile.name, schema: UploadedFileSchema }]),
+        UtilsModule
+    ],
+    controllers: [FilesController],
+    providers: [
+        FilesRepository,
+        S3StorageService,
+        GcsStorageService,
+        FilesService,
+        {
+            provide: CLOUD_STORAGE,
+            useFactory: (config: ConfigService, s3: S3StorageService, gcs: GcsStorageService) =>
+                config.get<string>('STORAGE_PROVIDER', 's3').trim().toLowerCase() === 'gcs' ? gcs : s3,
+            inject: [ConfigService, S3StorageService, GcsStorageService],
+        },
+    ],
+    exports: [FilesService]
+})
 
-@Module({ imports: [AuthModule, MongooseModule.forFeature([{ name: UploadedFile.name, schema: UploadedFileSchema }])], controllers: [FilesController], providers: [FilesRepository, FilesService, { provide: CLOUD_STORAGE, useClass: storageProvider === 's3' ? S3StorageService : GcsStorageService }], exports: [FilesService] })
-export class FilesModule {}
+export class FilesModule { }

@@ -4,7 +4,7 @@ Initial NestJS and MongoDB API for lost pets, sightings and stray-pet rescues.
 
 ## Implemented major features
 
-- **OTP accounts:** email or SMS OTP verification through a generic SMTP email service and Twilio SMS adapter, SMS-to-email fallback when both destinations are supplied, JWT authentication, protected endpoints, and public display names without exposing contact details.
+- **Authentication:** Google ID-token sign-in plus email or SMS OTP verification through a generic SMTP email service and Twilio SMS adapter, SMS-to-email fallback when both destinations are supplied, JWT authentication, protected endpoints, and public display names without exposing contact details.
 - **Community posts:** public browsing and authenticated creation of lost-pet, sighting, and found-stray rescue posts; optional sighting links to lost posts; owner-controlled active/resolved status.
 - **Shared metadata:** `metaMaster` and `metaOptions` collections seed post types, pet types, dog/cat breeds, and reward currencies used by the web and mobile dropdowns.
 - **Geographic search:** MongoDB geospatial indexes and nearby search using latitude, longitude, and a radius; pagination and post-type/status filters.
@@ -14,7 +14,7 @@ Initial NestJS and MongoDB API for lost pets, sightings and stray-pet rescues.
 - **Realtime delivery:** authenticated Socket.IO clients join a private per-user room and receive `notification:new` immediately after a matching in-app notification is stored.
 - **Missing Pet posters:** owners can create printable posters from their lost-pet posts; poster details always come from the associated post.
 - **Short links and QR codes:** every new post receives a persistent short URL. Poster responses include that URL and a generated QR image so printed posters can open the live post.
-- **File uploads:** owner-scoped file records and GCS signed upload, confirmation, and download flows behind a cloud-storage interface. Confirmed images can be attached to public posts.
+- **File uploads:** owner-scoped file records and S3 signed upload, confirmation, and download flows behind a cloud-storage interface. Confirmed images can be attached to public posts.
 - **Basic safeguards:** request validation, rate limiting, authorization checks, and automated service tests.
 
 ## Not yet implemented
@@ -31,6 +31,8 @@ Install Node.js 20+ and MongoDB, then:
 
 1. Run `npm install`.
 2. Copy `.env.example` to `.env` and set unique, long random values for both secrets.
+3. Set `GOOGLE_CLIENT_ID` to the Web OAuth client ID from Google Cloud. Set `GOOGLE_CLIENT_SECRET` on the backend only; it is not sent to browsers.
+4. Set `APPLE_CLIENT_ID` to the Sign in with Apple Services ID configured for the web frontend.
 3. Start MongoDB and run `npm run dev`.
 4. The API is available at `http://localhost:3000/api`.
 
@@ -46,6 +48,8 @@ All protected endpoints use `Authorization: Bearer <accessToken>`. Public author
 | --- | --- | --- | --- |
 | POST | `/api/auth/otp/request` | Public | Email: `{ "channel": "email", "email": "person@example.com" }`; SMS: `{ "channel": "sms", "phoneNumber": "+14155552671", "email": "fallback@example.com" }` |
 | POST | `/api/auth/otp/verify` | Public | Same identity/channel plus `{ "code": "123456", "displayName": "Sam" }`; returns token and public profile |
+| POST | `/api/auth/google` | Public | `{ "credential": "<Google ID token>" }`; the backend verifies the token and returns a JWT plus public profile |
+| POST | `/api/auth/apple` | Public | `{ "credential": "<Apple ID token>", "displayName": "Sam" }`; the backend verifies the token and returns a JWT plus public profile |
 | GET | `/api/auth/me` | Signed in | View the current account profile and private email address |
 | PATCH | `/api/auth/me` | Signed in | Update the public display name with `{ "displayName": "Sam" }` |
 | GET | `/api/posts` | Public | Filter by `type`, `status`, or `latitude`, `longitude`, `radiusKm` together; optional `limit` and `skip` |
@@ -94,11 +98,11 @@ The comments endpoint returns up to 100 top-level comments, each with a `replies
 
 Saved pets are private to their owner and are separate from public posts. Photo URLs should only point to images the user is comfortable hosting publicly.
 
-## Private file uploads (GCS)
+## Private file uploads (S3)
 
-Configure `GCS_BUCKET` with a private bucket and Google Application Default Credentials. For local development, set `GOOGLE_APPLICATION_CREDENTIALS` to a service-account credential file outside the repository; in production use an attached service account. The identity needs permission to create and read objects and to sign URLs (service account signing credentials or IAM `signBlob` permission). Do not make the bucket public. Configure the bucket's CORS to allow your web origins and `PUT` with `Content-Type`, and use HTTPS. Bucket lifecycle rules should clean up abandoned/unconfirmed uploads; database pending records are retained for audit.
+File storage defaults to S3. Set `STORAGE_PROVIDER=s3`, `AWS_BUCKET`, and `AWS_REGION`. The AWS SDK uses its standard credential chain: use an IAM role in deployed environments, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for local development. Grant the backend identity permission to read and write objects in the bucket. Keep the bucket private. Configure bucket CORS to allow your web origins and `PUT` with `Content-Type`, and use HTTPS. Bucket lifecycle rules can clean up abandoned uploads; database pending records are retained for audit.
 
-Set `GCS_BUCKET` and optionally `GCS_PROJECT_ID` in the backend `.env`; set `GOOGLE_APPLICATION_CREDENTIALS` only when using a local credential file. Restart the backend after changing these values. Never put credentials in frontend environment variables or source control.
+Storage configuration is read after Nest loads `.env`, so the provider setting applies in local development. Set `STORAGE_PROVIDER=gcs` only when intentionally using the legacy GCS adapter. Restart the backend after changing storage settings. Never put AWS credentials in frontend environment variables or source control.
 
 All endpoints require a bearer token, and only the owner can confirm or download a file:
 
@@ -108,11 +112,11 @@ All endpoints require a bearer token, and only the owner can confirm or download
 2. Upload the raw bytes directly to `upload.url` with the returned method and headers. Do not send the API bearer token to the bucket. The create-only URL cannot overwrite an existing object.
 3. `POST /api/files/:id/confirm` checks that the object exists and its storage-reported size and content type match, records its generation, and returns its metadata. Confirming an already confirmed upload is idempotent.
 4. `GET /api/files/:id/download-url` returns a 15-minute signed download URL for the verified object generation. URLs are bearer credentials; do not log or share them.
-5. Supplying a confirmed image ID in a new post's `photoFileIds` publishes it. `GET /api/files/:id/content` then redirects public viewers to a short-lived signed read URL without exposing a permanent bucket URL.
+5. Supplying a confirmed image ID in a new post's `photoFileIds` publishes it. `GET /api/files/:id/content?variant=large` then redirects public viewers to a short-lived signed read URL without exposing a permanent bucket URL. Image uploads are processed with Sharp into `small` (480px) and `large` (1600px) WebP variants; the original remains available with `variant=original`.
 
 Keys use `user_id/mime_major_type/timestamp-uuid.extension`; the UUID prevents collisions. Declared size is limited to 100 MiB, but the signed PUT does **not** enforce this limit while uploading: size and content type are checked only on confirmation, so bucket quotas, lifecycle cleanup, and monitoring are important. MIME type and optional duration are client-provided, not content inspection; use server-side scanning or media processing before trusting files. A metadata mismatch remains pending and is not downloadable through the API. Uploads are integrated with posts, but not pet profiles.
 
-Storage is isolated behind the `CloudStorage` interface. To use S3, implement that interface and bind the new adapter in `FilesModule` with S3 configuration; changing only a bucket and base URL is insufficient because signing and metadata APIs differ between providers.
+Storage is isolated behind the `CloudStorage` interface and selected with `STORAGE_PROVIDER` (`s3` by default, or `gcs`).
 
 Example notification location (coordinates are a saved snapshot and are not updated in the background):
 

@@ -13,6 +13,8 @@ import { SmtpEmailService }        from './services/smtp-email.service';
 import { EMAIL_OTP_SERVICE, SMS_OTP_SERVICE } from './services/otp-delivery';
 import { TwilioSmsService }        from './services/twilio-sms.service';
 import { LoggingService }           from '../logging/logging.service';
+import { GoogleAuthService }        from './services/google-auth.service';
+import { AppleAuthService }         from './services/apple-auth.service';
 
 @Module({
   imports: 
@@ -29,6 +31,8 @@ import { LoggingService }           from '../logging/logging.service';
   controllers: [AuthController],
   providers  : [
     AuthService,
+    GoogleAuthService,
+    AppleAuthService,
     AuthRepository,
     AuthGuard,
     { provide: EMAIL_SERVICE, useFactory: () => process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASSWORD && process.env.SMTP_FROM ? new SmtpEmailService() : null },

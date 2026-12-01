@@ -28,4 +28,15 @@ export class GcsStorageService implements CloudStorage {
     const [url] = await this.bucket().file(key).getSignedUrl({ version: 'v4', action: 'read', expires: expiresAt, queryParams: { generation } });
     return url;
   }
+  async getObjectBuffer(key: string) {
+    const [body] = await this.bucket().file(key).download();
+    return body;
+  }
+  async uploadObject(key: string, body: Buffer, contentType: string): Promise<StoredObject> {
+    const file = this.bucket().file(key);
+    await file.save(body, { resumable: false, metadata: { contentType }, preconditionOpts: { ifGenerationMatch: 0 } });
+    const [metadata] = await file.getMetadata();
+    if (!metadata.generation || !metadata.contentType || metadata.size == null) throw new Error('Incomplete GCS object metadata');
+    return { size: Number(metadata.size), contentType: metadata.contentType, generation: String(metadata.generation) };
+  }
 }
