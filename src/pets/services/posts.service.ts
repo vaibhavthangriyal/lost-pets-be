@@ -29,7 +29,7 @@ export class PostsService {
     void this.notifications.postCreated(created as any, userId).catch(error => console.error('Notification processing failed', error));
     return created;
   }
-  list(query: SearchDto) {
+  async list(query: SearchDto) {
     const { latitude, longitude, radiusKm } = query;
     const geoCount = [latitude, longitude, radiusKm].filter(value => value !== undefined).length;
     if (geoCount !== 0 && geoCount !== 3) throw new BadRequestException('latitude, longitude and radiusKm must be provided together');
@@ -37,7 +37,16 @@ export class PostsService {
     if (query.type) filter.type = query.type;
     if (query.status) filter.status = query.status;
     if (geoCount === 3) filter.location = { $near: { $geometry: point({ latitude: latitude!, longitude: longitude! }), $maxDistance: radiusKm! * 1000 } };
-    return this.repository.listPosts(filter, query.skip ?? 0, query.limit ?? 20, geoCount === 3);
+    const posts = await this.repository.listPosts(filter, query.skip ?? 0, query.limit ?? 20, geoCount === 3);
+    return Promise.all(posts.map(async post => {
+      const photos = await Promise.all((post.photos ?? []).map(photo => this.signedPhotoUrl(photo)));
+      post.photos = photos;
+      return post;
+    }));
+  }
+  private signedPhotoUrl(photo: string) {
+    const match = /^\/?api\/files\/([a-f\d]{24})\/content(?:\?variant=(small|large|original))?$/i.exec(photo);
+    return match ? this.files.publicDownload(match[1], (match[2] as 'small' | 'large' | 'original' | undefined) ?? 'original') : Promise.resolve(photo);
   }
   async get(postId: string) { const post = await this.repository.getPost(id(postId)); if (!post) throw new NotFoundException('Post not found'); return post; }
   async status(postId: string, userId: string, status: string) { const post = await this.repository.findPost(id(postId)); if (!post) throw new NotFoundException('Post not found'); if (post.author.toString() !== userId) throw new ForbiddenException(); post.status = status; return this.repository.savePost(post); }
