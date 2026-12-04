@@ -8,7 +8,7 @@ import { FilesRepository } from './repositories/files.repository';
 import { FilesService } from './services/files.service';
 import { CLOUD_STORAGE } from './storage/cloud-storage';
 import { GcsStorageService } from './storage/gcs-storage.service';
-import { S3StorageService } from '../utils/AWS/s3.service';
+import { S3StorageService } from '../utils/providers/AWS/s3.service';
 import { UtilsModule } from '../utils/utils.module';
 
 @Module({

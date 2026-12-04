@@ -13,13 +13,14 @@ import { QrModule } from './qr/qr.module';
 import { ShortUrlModule } from './short-url/short-url.module';
 import { LoggingModule } from './logging/logging.module';
 import { RequestContextMiddleware } from './logging/request-context.middleware';
+import { UtilsModule } from './utils/utils.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     MongooseModule.forRootAsync({ useFactory: () => ({ uri: process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017/lost-pets' }) }),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
-    LoggingModule, AuthModule, PetsModule, FilesModule, MetaModule, NotificationsModule, PosterModule, ShortUrlModule, QrModule,
+    LoggingModule, UtilsModule, AuthModule, PetsModule, FilesModule, MetaModule, NotificationsModule, PosterModule, ShortUrlModule, QrModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

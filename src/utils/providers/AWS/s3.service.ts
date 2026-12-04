@@ -1,7 +1,7 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { CloudStorage, StoredObject } from '../../files/storage/cloud-storage';
+import { CloudStorage, StoredObject } from '../../../files/storage/cloud-storage';
 
 @Injectable()
 export class S3StorageService implements CloudStorage {
