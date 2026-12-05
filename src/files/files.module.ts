@@ -10,10 +10,12 @@ import { CLOUD_STORAGE } from './storage/cloud-storage';
 import { GcsStorageService } from './storage/gcs-storage.service';
 import { S3StorageService } from '../utils/providers/AWS/s3.service';
 import { UtilsModule } from '../utils/utils.module';
+import { ImageVectorsModule } from '../image-vectors/image-vectors.module';
 
 @Module({
     imports: [
         AuthModule,
+        ImageVectorsModule,
         MongooseModule.forFeature([{ name: UploadedFile.name, schema: UploadedFileSchema }]),
         UtilsModule
     ],
@@ -30,7 +32,7 @@ import { UtilsModule } from '../utils/utils.module';
             inject: [ConfigService, S3StorageService, GcsStorageService],
         },
     ],
-    exports: [FilesService]
+    exports: [FilesService, CLOUD_STORAGE]
 })
 
 export class FilesModule { }

@@ -6,6 +6,7 @@ import { ImageVariant, UploadedFile } from '../entities/file.entity';
 import { FilesRepository } from '../repositories/files.repository';
 import { CLOUD_STORAGE, CloudStorage } from '../storage/cloud-storage';
 import { ImageCompressionService, ImageVariantName } from '../../utils/image-compression.service';
+import { ImageVectorsService } from '../../image-vectors/image-vectors.service';
 
 const URL_LIFETIME_MS = 15 * 60 * 1000;
 function objectId(value: string) { if (!Types.ObjectId.isValid(value)) throw new BadRequestException('Invalid file ID'); return new Types.ObjectId(value); }
@@ -14,7 +15,7 @@ function publicInfo(file: UploadedFile & { _id: Types.ObjectId }) {
 }
 @Injectable()
 export class FilesService {
-  constructor(private repository: FilesRepository, @Inject(CLOUD_STORAGE) private storage: CloudStorage, private imageCompression: ImageCompressionService) {}
+  constructor(private repository: FilesRepository, @Inject(CLOUD_STORAGE) private storage: CloudStorage, private imageCompression: ImageCompressionService, private imageVectors: ImageVectorsService) {}
   async list(userId: string) { return (await this.repository.listOwned(objectId(userId))).map(publicInfo); }
   async requestUpload(userId: string, dto: RequestUploadDto) {
     const owner = objectId(userId);
@@ -33,16 +34,19 @@ export class FilesService {
     const owner = objectId(userId); const id = objectId(fileId);
     const file = await this.repository.findOwned(id, owner);
     if (!file) throw new NotFoundException('File not found');
-    if (file.status === 'uploaded') return publicInfo(file);
+    if (file.status === 'uploaded') { await this.ensureImageVector(file); return publicInfo(file); }
     if (file.status !== 'pending') throw new ConflictException('Upload cannot be confirmed');
     const object = await this.storage.getObject(file.key);
     if (!object) throw new ConflictException('File has not been uploaded');
     if (object.size !== file.size || object.contentType !== file.mimeType) throw new ConflictException('Uploaded file size or content type does not match the request');
-    const variants = await this.createImageVariants(file, object.contentType);
+    const { variants, embeddingImage, embeddingMimeType } = await this.createImageVariants(file, object.contentType);
     const confirmed = await this.repository.confirm(id, owner, object.generation, variants);
-    if (confirmed) return publicInfo(confirmed);
+    if (confirmed) {
+      await this.ensureImageVector(confirmed, embeddingImage, embeddingMimeType);
+      return publicInfo(confirmed);
+    }
     const current = await this.repository.findOwned(id, owner);
-    if (current?.status === 'uploaded') return publicInfo(current);
+    if (current?.status === 'uploaded') { await this.ensureImageVector(current); return publicInfo(current); }
     throw new ConflictException('Upload cannot be confirmed');
   }
   async download(userId: string, fileId: string, variant: 'small' | 'large' | 'original' = 'original') {
@@ -61,6 +65,7 @@ export class FilesService {
     if (files.some(file => !file!.mimeType.startsWith('image/'))) throw new BadRequestException('Post photos must be image files');
     const result = await this.repository.markPublic(ids, owner);
     if (result.matchedCount !== ids.length) throw new ConflictException('Could not publish all post photos');
+    await Promise.all(ids.map(id => this.imageVectors.match(id)));
     return ids.map(id => `/api/files/${id}/content?variant=large`);
   }
   async publicDownload(fileId: string, variant: ImageVariantName | 'original' = 'original') {
@@ -71,8 +76,16 @@ export class FilesService {
     const expiresAt = new Date(Date.now() + URL_LIFETIME_MS);
     return this.storage.createDownloadUrl(selected.key, selected.generation, expiresAt);
   }
-  private async createImageVariants(file: UploadedFile, contentType: string): Promise<UploadedFile['variants']> {
-    if (!contentType.startsWith('image/') || !this.storage.getObjectBuffer || !this.storage.uploadObject) return undefined;
+  async publicImageBuffer(fileId: string) {
+    const file = await this.repository.findPublic(objectId(fileId));
+    if (!file || !file.generation) throw new NotFoundException('Photo not found');
+    const selected = file.variants?.large;
+    const key = selected?.key ?? file.key;
+    if (!this.storage.getObjectBuffer) throw new ConflictException('Storage provider cannot read this photo');
+    return { buffer: await this.storage.getObjectBuffer(key), mimeType: selected?.mimeType ?? file.mimeType };
+  }
+  private async createImageVariants(file: UploadedFile, contentType: string): Promise<{ variants?: UploadedFile['variants']; embeddingImage?: Buffer; embeddingMimeType?: string }> {
+    if (!contentType.startsWith('image/') || !this.storage.getObjectBuffer || !this.storage.uploadObject) return {};
     const input = await this.storage.getObjectBuffer(file.key);
     const variants = await this.imageCompression.createVariants(input);
     const entries = await Promise.all(variants.map(async variant => {
@@ -80,6 +93,20 @@ export class FilesService {
       const stored = await this.storage.uploadObject!(key, variant.buffer, variant.contentType);
       return [variant.name, { key, size: stored.size, mimeType: stored.contentType, width: variant.width, height: variant.height, generation: stored.generation }] as const;
     }));
-    return Object.fromEntries(entries) as { [name in ImageVariantName]?: ImageVariant };
+    const largeImage = variants.find(variant => variant.name === 'large')?.buffer ?? input;
+    const storedVariants = Object.fromEntries(entries) as { [name in ImageVariantName]?: ImageVariant };
+    return { variants: storedVariants, embeddingImage: largeImage, embeddingMimeType: 'image/webp' };
+  }
+  private async ensureImageVector(file: UploadedFile & { _id: Types.ObjectId }, image?: Buffer, mimeType?: string) {
+    if (!file.mimeType.startsWith('image/') || !file.generation) return;
+    try {
+      if (await this.imageVectors.hasCurrentEmbedding(file._id, file.generation)) { await this.imageVectors.match(file._id); return; }
+      const variant = file.variants?.large;
+      const input = image ?? (variant && this.storage.getObjectBuffer ? await this.storage.getObjectBuffer(variant.key) : undefined) ?? (this.storage.getObjectBuffer ? await this.storage.getObjectBuffer(file.key) : undefined);
+      if (!input) throw new Error('Storage provider cannot read uploaded image bytes for Vertex AI');
+      await this.imageVectors.generate(file._id, file.owner, file.generation, input, mimeType ?? variant?.mimeType ?? file.mimeType);
+    } catch (error) {
+      console.error(`Image vector generation failed for uploaded file ${file._id.toString()}`, error);
+    }
   }
 }

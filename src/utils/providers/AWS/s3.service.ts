@@ -1,5 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { CloudStorage, StoredObject } from '../../../files/storage/cloud-storage';
 
@@ -35,9 +35,9 @@ export class S3StorageService implements CloudStorage {
       throw error;
     }
   }
-  async createDownloadUrl(key: string, generation: string, expiresAt: Date): Promise<string> {
+  async createDownloadUrl(key: string, generation: string, expiresAt: Date, downloadName?: string): Promise<string> {
     const versionId = generation.startsWith('v:') ? generation.slice(2) : undefined;
-    const url = await getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucketName(), Key: key, ...(versionId ? { VersionId: versionId } : {}) }), { expiresIn: this.expiresIn(expiresAt) });
+    const url = await getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucketName(), Key: key, ...(versionId ? { VersionId: versionId } : {}), ...(downloadName ? { ResponseContentDisposition: `attachment; filename="${downloadName.replace(/["\\\r\n]/g, '')}"` } : {}) }), { expiresIn: this.expiresIn(expiresAt) });
     return url;
   }
   async getObjectBuffer(key: string): Promise<Buffer> {
@@ -48,5 +48,9 @@ export class S3StorageService implements CloudStorage {
   async uploadObject(key: string, body: Buffer, contentType: string): Promise<StoredObject> {
     const result = await this.client.send(new PutObjectCommand({ Bucket: this.bucketName(), Key: key, Body: body, ContentType: contentType }));
     return { size: body.length, contentType, generation: result.VersionId ? `v:${result.VersionId}` : `e:${result.ETag ?? ''}` };
+  }
+  async deleteObject(key: string, generation?: string): Promise<void> {
+    const versionId = generation?.startsWith('v:') ? generation.slice(2) : undefined;
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucketName(), Key: key, ...(versionId ? { VersionId: versionId } : {}) }));
   }
 }

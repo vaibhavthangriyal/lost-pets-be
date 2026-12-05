@@ -3,7 +3,6 @@ import { Types } from 'mongoose';
 import { User } from '../../auth/entities/user.entity';
 
 export type ImageVariant = { key: string; size: number; mimeType: string; width?: number; height?: number; generation: string };
-
 @Schema({ timestamps: true })
 export class UploadedFile {
   @Prop({ type: Types.ObjectId, ref: User.name, required: true, index: true }) owner: Types.ObjectId;
