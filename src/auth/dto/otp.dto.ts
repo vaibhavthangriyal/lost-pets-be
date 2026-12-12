@@ -8,5 +8,5 @@ export class RequestOtpDto {
 }
 export class VerifyOtpDto extends RequestOtpDto {
   @IsString() @Matches(/^\d{6}$/) code: string;
-  @IsString() @Length(1, 80) displayName: string;
+  @IsOptional() @IsString() @Length(1, 80) displayName?: string;
 }

@@ -17,8 +17,9 @@ export class GoogleAuthService {
   async verifyCredential(credential: string): Promise<GoogleIdentity> {
     const clientId = this.config.get<string>('GOOGLE_CLIENT_ID')?.trim();
     if (!clientId || !this.client) throw new ServiceUnavailableException('Google authentication is not configured');
+    const androidClientId = this.config.get<string>('GOOGLE_ANDROID_CLIENT_ID')?.trim();
     try {
-      const ticket = await this.client.verifyIdToken({ idToken: credential, audience: clientId });
+      const ticket = await this.client.verifyIdToken({ idToken: credential, audience: androidClientId ? [clientId, androidClientId] : clientId });
       const payload = ticket.getPayload();
       if (!payload?.sub || !payload.name || (payload.email && payload.email_verified !== true)) throw new UnauthorizedException('Google account profile is incomplete');
       return { googleId: payload.sub, email: payload.email?.toLowerCase(), displayName: payload.name.trim() };

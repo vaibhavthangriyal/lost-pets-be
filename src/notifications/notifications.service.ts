@@ -104,6 +104,16 @@ export class NotificationsService {
     }
   }
 
+  async commentCreated(ownerId: string, postId: string, postTitle: string, commenter: string, commentId: string) {
+    const user = id(ownerId); const post = id(postId);
+    const title = 'New comment on your post'; const body = `${commenter} commented: ${postTitle}`;
+    const notification = await this.notifications.create({ user, post, type: `comment_${commentId}`, title, body });
+    const createdAt = new Date((notification as any).createdAt ?? Date.now()).toISOString();
+    this.socket.sendToUser(ownerId, { _id: notification._id.toString(), post: postId, type: 'comment', title, body, createdAt });
+    const devices = await this.devices.find({ user, enabled: true });
+    if (devices.length) void this.push.send(devices.map(device => device.pushToken), { title, body, data: { type: 'comment', postId, notificationId: notification._id.toString(), deepLink: `pawprint://posts/${postId}` } }).then(({ invalidTokens }) => invalidTokens.length ? this.devices.updateMany({ pushToken: { $in: invalidTokens } }, { $set: { enabled: false } }) : undefined).catch(() => undefined);
+  }
+
   private async matchingLostPosts(post: PostNotificationInput): Promise<LostPostMatch[]> {
     const result: LostPostMatch[] = [];
     const imageMatches = this.imageMatches; const posts = this.posts;

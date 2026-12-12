@@ -3,7 +3,7 @@ import { Types } from 'mongoose';
 import { FilesService } from '../../files/services/files.service';
 import { MetaService } from '../../meta/meta.service';
 import { NotificationsService } from '../../notifications/notifications.service';
-import { CreatePostDto, LocationDto, SearchDto } from '../dto/pets.dto';
+import { CreatePostDto, LocationDto, SearchDto, UpdatePostDto } from '../dto/pets.dto';
 import { PetsRepository } from '../repositories/pets.repository';
 import { ShortUrlService } from '../../short-url/short-url.service';
 
@@ -50,4 +50,22 @@ export class PostsService {
   }
   async get(postId: string) { const post = await this.repository.getPost(id(postId)); if (!post) throw new NotFoundException('Post not found'); return post; }
   async status(postId: string, userId: string, status: string) { const post = await this.repository.findPost(id(postId)); if (!post) throw new NotFoundException('Post not found'); if (post.author.toString() !== userId) throw new ForbiddenException(); post.status = status; return this.repository.savePost(post); }
+  async update(postId: string, userId: string, dto: UpdatePostDto) {
+    const post = await this.repository.findPost(id(postId)); if (!post) throw new NotFoundException('Post not found'); if (post.author.toString() !== userId) throw new ForbiddenException();
+    if (dto.species !== undefined || dto.breed !== undefined) await this.metadata.validatePost(post.type, dto.species ?? post.species, dto.breed ?? post.breed);
+    if (dto.title !== undefined) post.title = nonblank(dto.title);
+    if (dto.description !== undefined) post.description = nonblank(dto.description);
+    if (dto.species !== undefined) post.species = dto.species || undefined;
+    if (dto.breed !== undefined) post.breed = dto.breed || undefined;
+    if (dto.location) post.location = point(dto.location);
+    if (dto.occurredAt) post.occurredAt = new Date(dto.occurredAt);
+    if (dto.photos !== undefined || dto.photoFileIds !== undefined) {
+      const retained = dto.photos ?? [];
+      if (retained.some(photo => !post.photos.includes(photo))) throw new BadRequestException('Photo selection contains an image that does not belong to this post');
+      const uploaded = dto.photoFileIds?.length ? await this.files.publishImages(userId, dto.photoFileIds) : [];
+      if (retained.length + uploaded.length > 10) throw new BadRequestException('A post can have at most 10 photos');
+      post.photos = [...retained, ...uploaded];
+    }
+    return this.repository.savePost(post);
+  }
 }

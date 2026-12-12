@@ -91,19 +91,18 @@ export class PosterService {
 
   private async output(poster: Poster & { _id: Types.ObjectId }, post: PetPost & { _id: Types.ObjectId }) {
     const short = await this.shortUrls.forPost(post._id);
-    const qrCodeDataUrl = await this.qr.toDataUrl(short.url);
-    const artifact = await this.prepareArtifact(poster, post, short.url, qrCodeDataUrl);
+    const qrCodeDataUrl = await this.qr.toDataUrl(this.shortUrls.postPageUrl(post._id));
+    const artifact = await this.prepareArtifact(poster, post, qrCodeDataUrl);
     const expiresAt = new Date(Date.now() + DOWNLOAD_LIFETIME_MS);
     const downloadUrl = await this.storage.createDownloadUrl(artifact.key, artifact.generation, expiresAt, `missing-pet-${post._id.toString()}.svg`);
-    return { _id: poster._id, postId: post._id, heading: poster.heading || 'MISSING PET', title: poster.title || post.title, description: poster.description || post.description, mobileNumber: poster.mobileNumber, rewardAmount: poster.rewardAmount, currency: poster.currency, shortUrl: short.url, qrCodeDataUrl, species: post.species, breed: post.breed, photo: post.photos?.[0], location: post.location, occurredAt: post.occurredAt, status: post.status, createdAt: (poster as any).createdAt, downloadUrl, downloadUrlExpiresAt: expiresAt };
+    return { _id: poster._id, postId: post._id, heading: poster.heading || 'MISSING PET', title: poster.title || post.title, description: poster.description || post.description, mobileNumber: poster.mobileNumber, rewardAmount: poster.rewardAmount, currency: poster.currency, shortUrl: short.url, qrCodeDataUrl, species: post.species, breed: post.breed, photos: post.photos ?? [], photo: post.photos?.[0], location: post.location, occurredAt: post.occurredAt, status: post.status, createdAt: (poster as any).createdAt, downloadUrl, downloadUrlExpiresAt: expiresAt };
   }
 
-  private async prepareArtifact(poster: Poster & { _id: Types.ObjectId }, post: PetPost & { _id: Types.ObjectId }, shortUrl?: string, qrCodeDataUrl?: string) {
+  private async prepareArtifact(poster: Poster & { _id: Types.ObjectId }, post: PetPost & { _id: Types.ObjectId }, qrCodeDataUrl?: string) {
     if (!this.storage.uploadObject) throw new ServiceUnavailableException('Configured storage provider cannot save poster files');
-    const short = shortUrl ?? (await this.shortUrls.forPost(post._id)).url;
-    const qr = qrCodeDataUrl ?? await this.qr.toDataUrl(short);
-    const photo = await this.photoHref(post.photos?.[0]);
-    const svg = this.renderSvg(poster, post, short, qr, photo);
+    const qr = qrCodeDataUrl ?? await this.qr.toDataUrl(this.shortUrls.postPageUrl(post._id));
+    const photos = await Promise.all((post.photos ?? []).slice(0, 10).map(photo => this.photoHref(photo)));
+    const svg = this.renderSvg(poster, post, qr, photos.filter((photo): photo is string => !!photo));
     const hash = createHash('sha256').update(svg).digest('hex');
     if (poster.artifact?.hash === hash) return poster.artifact;
     const oldArtifact = poster.artifact;
@@ -119,23 +118,28 @@ export class PosterService {
     return artifact;
   }
 
-  private renderSvg(poster: Poster, post: PetPost, shortUrl: string, qrCodeDataUrl: string, photo?: string) {
+  private renderSvg(poster: Poster, post: PetPost, qrCodeDataUrl: string, photos: string[] = []) {
     const [longitude, latitude] = post.location.coordinates;
-    const description = wrappedLines(poster.description || post.description || '', 76, 4).map((line, index) => `<text x="400" y="${770 + index * 31}" text-anchor="middle" class="description">${xml(line)}</text>`).join('');
-    const reward = poster.rewardAmount && poster.currency ? `<rect x="230" y="675" width="340" height="64" rx="16" fill="#ffdc64"/><text x="400" y="717" text-anchor="middle" class="reward">REWARD: ${xml(poster.currency)} ${xml(poster.rewardAmount.toLocaleString())}</text>` : '';
-    const photoMarkup = photo ? `<image href="${xml(photo)}" x="90" y="142" width="620" height="390" preserveAspectRatio="xMidYMid meet"/>` : `<text x="400" y="360" text-anchor="middle" class="placeholder">PET PHOTO</text>`;
+    const description = wrappedLines(poster.description || post.description || '', 76, 3).map((line, index) => `<text x="400" y="${730 + index * 27}" text-anchor="middle" class="description">${xml(line)}</text>`).join('');
+    const reward = poster.rewardAmount && poster.currency ? `<rect x="230" y="625" width="340" height="56" rx="16" fill="#ffdc64"/><text x="400" y="661" text-anchor="middle" class="reward">REWARD: ${xml(poster.currency)} ${xml(poster.rewardAmount.toLocaleString())}</text>` : '';
+    const photoMarkup = photos.length ? photos.map((photo, index) => {
+      const count = photos.length; const columns = count === 1 ? 1 : count <= 4 ? 2 : 3; const rows = Math.ceil(count / columns); const gap = 8;
+      const width = (620 - gap * (columns - 1)) / columns; const height = (340 - gap * (rows - 1)) / rows;
+      const x = 90 + (index % columns) * (width + gap); const y = 142 + Math.floor(index / columns) * (height + gap);
+      return `<image href="${xml(photo)}" x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid slice"/>`;
+    }).join('') : `<text x="400" y="340" text-anchor="middle" class="placeholder">PET PHOTO</text>`;
     return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="800" height="1130" viewBox="0 0 800 1130">
-<rect width="800" height="1130" fill="#f6f3ff"/><rect x="20" y="20" width="760" height="1090" rx="24" fill="#fff" stroke="#5b2bf5" stroke-width="12"/>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="210mm" height="297mm" viewBox="0 0 800 1131">
+<rect width="800" height="1131" fill="#f6f3ff"/><rect x="20" y="20" width="760" height="1091" rx="24" fill="#fff" stroke="#5b2bf5" stroke-width="12"/>
 <path d="M26 45 Q26 26 48 26 H752 Q774 26 774 48 V124 H26Z" fill="#5b2bf5"/><text x="400" y="65" text-anchor="middle" class="eyebrow">PLEASE HELP US FIND</text><text x="400" y="108" text-anchor="middle" class="heading">${xml(poster.heading || 'MISSING PET')}</text>
-<rect x="82" y="134" width="636" height="406" rx="18" fill="#eee9ff"/>${photoMarkup}
-<text x="400" y="596" text-anchor="middle" class="title">${xml(poster.title || post.title)}</text>
-<text x="400" y="638" text-anchor="middle" class="facts">${xml((post.species || 'Pet').replaceAll('_', ' '))}${post.breed ? ` · ${xml(post.breed.replaceAll('_', ' '))}` : ''} · ${xml(new Date(post.occurredAt).toLocaleDateString('en-US'))}</text>
+<rect x="82" y="134" width="636" height="356" rx="18" fill="#eee9ff"/>${photoMarkup}
+<text x="400" y="535" text-anchor="middle" class="title">${xml(poster.title || post.title)}</text>
+<text x="400" y="575" text-anchor="middle" class="facts">${xml((post.species || 'Pet').replaceAll('_', ' '))}${post.breed ? ` · ${xml(post.breed.replaceAll('_', ' '))}` : ''} · ${xml(new Date(post.occurredAt).toLocaleDateString('en-US'))}</text>
 ${reward}${description}
-<rect x="74" y="900" width="652" height="66" rx="14" fill="#f0ecff"/><text x="400" y="927" text-anchor="middle" class="label">LAST SEEN NEAR</text><text x="400" y="952" text-anchor="middle" class="location">${xml(latitude.toFixed(5))}, ${xml(longitude.toFixed(5))}</text>
-<image href="${xml(qrCodeDataUrl)}" x="102" y="982" width="110" height="110"/><text x="238" y="1024" class="qrTitle">SCAN FOR LIVE UPDATES</text><text x="238" y="1052" class="url">${xml(shortUrl)}</text>
-<rect x="26" y="1070" width="748" height="34" rx="0" fill="#5b2bf5"/><text x="400" y="1094" text-anchor="middle" class="phone">${poster.mobileNumber ? `HAVE YOU SEEN THIS PET?  CALL ${xml(poster.mobileNumber)}` : 'HAVE YOU SEEN THIS PET?'}</text>
-<style>.eyebrow{font:700 15px Arial,sans-serif;letter-spacing:4px;fill:#ddd4ff}.heading{font:900 36px Arial,sans-serif;letter-spacing:1px;fill:#fff}.title{font:900 36px Arial,sans-serif;fill:#211947}.facts{font:700 18px Arial,sans-serif;fill:#5b2bf5}.reward{font:900 24px Arial,sans-serif;fill:#211947}.description{font:18px Arial,sans-serif;fill:#38334d}.placeholder{font:700 24px Arial,sans-serif;fill:#9287b8}.label{font:700 12px Arial,sans-serif;letter-spacing:2px;fill:#766b98}.location{font:700 18px Arial,sans-serif;fill:#211947}.qrTitle{font:700 18px Arial,sans-serif;fill:#211947}.url{font:14px Arial,sans-serif;fill:#5b2bf5}.phone{font:700 17px Arial,sans-serif;fill:#fff}</style></svg>`;
+<rect x="74" y="835" width="652" height="62" rx="14" fill="#f0ecff"/><text x="400" y="860" text-anchor="middle" class="label">LAST SEEN NEAR</text><text x="400" y="883" text-anchor="middle" class="location">${xml(latitude.toFixed(5))}, ${xml(longitude.toFixed(5))}</text>
+<image href="${xml(qrCodeDataUrl)}" x="355" y="912" width="90" height="90"/>
+<rect x="26" y="1045" width="748" height="58" rx="0" fill="#5b2bf5"/><text x="400" y="1081" text-anchor="middle" class="phone">${poster.mobileNumber ? `HAVE YOU SEEN THIS PET?  CALL ${xml(poster.mobileNumber)}` : 'HAVE YOU SEEN THIS PET?'}</text>
+<style>.eyebrow{font:700 15px Arial,sans-serif;letter-spacing:4px;fill:#ddd4ff}.heading{font:900 36px Arial,sans-serif;letter-spacing:1px;fill:#fff}.title{font:900 36px Arial,sans-serif;fill:#211947}.facts{font:700 18px Arial,sans-serif;fill:#5b2bf5}.reward{font:900 24px Arial,sans-serif;fill:#211947}.description{font:18px Arial,sans-serif;fill:#38334d}.placeholder{font:700 24px Arial,sans-serif;fill:#9287b8}.label{font:700 12px Arial,sans-serif;letter-spacing:2px;fill:#766b98}.location{font:700 18px Arial,sans-serif;fill:#211947}.phone{font:700 17px Arial,sans-serif;fill:#fff}</style></svg>`;
   }
 
   private async photoHref(photo?: string): Promise<string | undefined> {

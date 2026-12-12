@@ -30,6 +30,8 @@ export class ShortUrlService {
     return { postId: shortUrl.post.toString(), targetUrl: this.postUrl(shortUrl.post) };
   }
 
+  postPageUrl(post: Types.ObjectId) { return this.postUrl(post); }
+
   private output(shortUrl: ShortUrl & { code: string; post: Types.ObjectId }) {
     return { code: shortUrl.code, url: `${this.apiBase()}/s/${shortUrl.code}` };
   }

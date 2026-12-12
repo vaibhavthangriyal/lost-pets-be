@@ -67,7 +67,9 @@ export class AuthService {
       throw persistenceError;
     }
     this.logger.info('OTP delivered and challenge saved', context, { channel, destination: this.maskIdentifier(deliveryIdentifier()) });
-    return { message: 'If delivery is available, a code has been sent.', channel };
+    const recipient = channel === 'email' ? { email: deliveryIdentifier() } : { phoneNumber: deliveryIdentifier() };
+    const existingUser = await this.repository.findUserByIdentity(recipient);
+    return { message: 'If delivery is available, a code has been sent.', channel, requiresName: !existingUser?.displayName?.trim() };
   }
   async verify(dto: VerifyOtpDto) {
     const email       = dto.email?.trim().toLowerCase();
@@ -78,10 +80,9 @@ export class AuthService {
     if (!challenge || challenge.digest !== this.digest(identifier, dto.code)) throw new UnauthorizedException('Invalid or expired code');
     const consumed = await this.repository.consumeChallenge(challenge._id, challenge.digest);
     if (!consumed.deletedCount) throw new UnauthorizedException('Invalid or expired code');
-    const displayName = dto.displayName.trim();
-    if (!displayName) throw new BadRequestException('Display name cannot be blank');
+    const displayName = dto.displayName?.trim();
     const user = await this.repository.findOrCreateUser({ email, phoneNumber }, displayName);
-    if (!user) throw new ServiceUnavailableException('Could not create the user account');
+    if (!user) throw new BadRequestException('Display name is required for a new account');
     return { accessToken: await this.jwt.signAsync({ sub: user._id.toString() }), user: { id: user._id, displayName: user.displayName } };
   }
   async verifyGoogle(identity: GoogleIdentity) {

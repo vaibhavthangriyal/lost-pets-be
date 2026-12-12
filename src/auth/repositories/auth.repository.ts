@@ -14,15 +14,20 @@ export class AuthRepository {
     return this.otps.findOneAndUpdate({ identifier, expiresAt: { $gt: new Date() }, attempts: { $lt: 5 } }, { $inc: { attempts: 1 } }, { new: true });
   }
   consumeChallenge(id: unknown, digest: string) { return this.otps.deleteOne({ _id: id, digest }); }
-  async findOrCreateUser(identity: { email?: string; phoneNumber?: string }, displayName: string) {
+  findUserByIdentity(identity: { email?: string; phoneNumber?: string }) {
     const clauses = [identity.email ? { email: identity.email } : null, identity.phoneNumber ? { phoneNumber: identity.phoneNumber } : null].filter(Boolean);
-    const existing = await this.users.findOne({ $or: clauses as { email?: string; phoneNumber?: string }[] });
+    return clauses.length ? this.users.findOne({ $or: clauses as { email?: string; phoneNumber?: string }[] }) : null;
+  }
+  async findOrCreateUser(identity: { email?: string; phoneNumber?: string }, displayName?: string) {
+    const existing = await this.findUserByIdentity(identity);
     if (existing) {
       const updates: { email?: string; phoneNumber?: string } = {};
       if (!existing.email && identity.email) updates.email = identity.email;
       if (!existing.phoneNumber && identity.phoneNumber) updates.phoneNumber = identity.phoneNumber;
-      return this.users.findByIdAndUpdate(existing._id, { $set: { ...updates, displayName: existing.displayName || displayName } }, { new: true, runValidators: true });
+      if (!existing.displayName && displayName) Object.assign(updates, { displayName });
+      return Object.keys(updates).length ? this.users.findByIdAndUpdate(existing._id, { $set: updates }, { new: true, runValidators: true }) : existing;
     }
+    if (!displayName?.trim()) return null;
     return this.users.create({ ...identity, displayName });
   }
   async findOrCreateGoogleUser(identity: { googleId: string; email?: string; displayName: string }) {
